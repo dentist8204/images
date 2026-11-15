@@ -1,0 +1,50 @@
+name: On Pull Request
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - reopened
+      - synchronize
+
+concurrency:
+  group: on-pr-${{ github.event_name }}-${{ github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  check-allowance:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          filters: |
+            allowance:
+              - 'config/seccomp/allowance.json'
+            replacements:
+              - 'config/seccomp/replacements.json'
+      - name: Check allowance.json
+        if: ${{ steps.filter.outputs.allowance == 'true' }}
+        run: python3 scripts/seccomp/is-violation 'config/seccomp/allowance.json'
+      - name: Check replacements.json
+        if: ${{ steps.filter.outputs.replacements == 'true' }}
+        run: python3 scripts/seccomp/is-violation 'config/seccomp/replacements.json'
+
+  build-all:
+    needs: check-allowance
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/build-all.yml
+    with:
+      push: false
+
+  finish:
+    runs-on: ubuntu-26.04
+    needs: build-all
+    steps:
+     - run: true
