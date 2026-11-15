@@ -41,5 +41,5 @@ jobs:
           if git commit -m "Update $PROFILE_PATH"; then
             git push origin "$BRANCH_NAME"
 
-            gh pr create --title "Update Docker Default Logged Profile" --body "Automated PR that updates $PROFILE_PATH to be based off of https://github.com/moby/profiles/blob/$COMMIT_HASH/seccomp/default.json" --base main --head "$BRANCH_NAME"
+            gh pr create --title "Update Docker Default Logged Profile" --body "Automated PR that updates $PROFILE_PATH to be based off of https://github.com/moby/profiles/blob/$COMMIT_HASH/seccomp/default.json." --base main --head "$BRANCH_NAME"
           fi
