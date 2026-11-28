@@ -30,8 +30,10 @@ jobs:
               - 'config/seccomp/**'
               - '!config/seccomp/never-allow.json'
               - 'contexts/${{ inputs.image_name }}/**'
-              - 'scripts/seccomp/**'
-              - '!scripts/seccomp/is-violation.py'
+              - 'scripts/seccomp/format-profile.py'
+              - 'scripts/seccomp/run-tests.py'
+              - 'scripts/seccomp/trace-logs.bt'
+              - 'scripts/seccomp/translate-syscalls.py'
               - 'tests/environments/${{ inputs.image_name }}/**'
               - 'tests/scenarios/${{ inputs.image_name }}.json'
 
