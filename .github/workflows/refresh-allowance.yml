@@ -12,7 +12,7 @@ on:
           - latex
 
 concurrency:
-  group: refresh-allowance-${{ github.event_name }}-${{ github.ref || github.run_id }}
+  group: refresh-allowance-${{ github.event_name }}-${{ github.ref || github.run_id }}-${{ inputs.image_name }}
   cancel-in-progress: true
 
 jobs:
