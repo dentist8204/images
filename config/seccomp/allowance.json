@@ -100,5 +100,6 @@
   "vfork": true,
   "wait4": true,
   "write": true,
-  "writev": true
+  "writev": true,
+  "capset": true
 }
