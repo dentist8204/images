@@ -47,7 +47,7 @@ for (id_, errnoRet) in blocked_ids:
   if name in swaps:
     name = swaps[name]
 
-  syscalls[name] = errnoRet
+  syscalls[name] = int(errnoRet)
 
 # mimic inconsistently traced errors
 with open("config/seccomp/baseline-replacements.json", "r", encoding="utf-8") as baseline_replacements_file:

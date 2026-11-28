@@ -33,18 +33,19 @@ jobs:
         if: ${{ steps.filter.outputs.replacements == 'true' }}
         run: python3 scripts/seccomp/is-violation.py 'config/seccomp/replacements.json'
 
-  build-all:
+  build-age:
     needs: check-allowance
     permissions:
       contents: read
       packages: write
       id-token: write
-    uses: ./.github/workflows/build-all.yml
+    uses: ./.github/workflows/build-one.yml
     with:
+      image_name: age
       push: false
 
   finish:
     runs-on: ubuntu-26.04
-    needs: build-all
+    needs: build-age
     steps:
      - run: true
