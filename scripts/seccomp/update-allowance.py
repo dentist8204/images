@@ -13,4 +13,4 @@ with open("config/seccomp/allowance.json", "r", encoding="utf-8") as allowance_f
   allowance.update(syscalls)
 
 with open("config/seccomp/allowance.json", "w", encoding="utf-8") as allowance_file:
-  json.dump(allowance, allowance_file, separators=(",", ":"))
+  json.dump(allowance, allowance_file, indent=2)
