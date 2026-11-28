@@ -37,6 +37,7 @@ for id_ in successful_ids:
     syscalls[name] = 0
 
 blocked_ids = re.findall(r"@error\[(\d+)\]: (\d+)", log)
+blocked_ids = { id_ for id_ in blocked_ids if id_[0] not in allowed_ids }
 
 # mimic traced errors
 for (id_, errnoRet) in blocked_ids:
