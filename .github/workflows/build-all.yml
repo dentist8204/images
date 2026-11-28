@@ -1,16 +1,11 @@
 name: Build All
 
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
-    types:
-      - opened
-      - reopened
-      - synchronize
+  workflow_call:
+    inputs:
+      push:
+        type: boolean
+        default: false
 
 concurrency:
   group: build-all-${{ github.event_name }}-${{ github.ref || github.run_id }}
@@ -31,11 +26,4 @@ jobs:
     uses: ./.github/workflows/build-one.yml
     with:
       image_name: ${{ matrix.image_name }}
-      push: ${{ github.event_name == 'push' }}
-
-  finish:
-    runs-on: ubuntu-26.04
-    if: ${{ github.event_name == 'pull_request' }}
-    needs: build-all
-    steps:
-      - run: true
+      push: ${{ inputs.push }}

@@ -42,11 +42,6 @@ sudo_command = ["sudo", "-u", f"{username}",
                 f"XDG_CONFIG_HOME={user_home}/.config", f"XDG_DATA_HOME={user_home}/.local/share",
                 f"XDG_CACHE_HOME={user_home}/.cache"]
 
-if len(sys.argv) > 5:
-  identifier = f"@{sys.argv[5]}"
-else:
-  identifier = ":latest"
-
 create_command =\
 sudo_command + ["podman", "create", "--runtime=crun", "--cap-drop=all", "--rm",
                 "--workdir=/mnt/workspace/entry", "--userns=keep-id:uid=1007,gid=1007",
@@ -62,7 +57,8 @@ wait_command  = sudo_command + ["podman", "wait", "--condition=removing"]
 for i in range(0, len(seccomp_tests)):
   container_name = f"container_name_{i}"
 
-  create_command_i = create_command + [f"--name={container_name}", f"{sys.argv[2]}/{image_name}{identifier}"]
+  create_command_i = create_command + [f"--name={container_name}",
+                                       f"{sys.argv[2]}/{image_name}{sys.argv[5]}"]
   create_command_i.extend(seccomp_tests[i])
 
   start_command_i = start_command + [container_name]

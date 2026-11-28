@@ -15,7 +15,7 @@ kprobe:audit_seccomp
     @cgroup_ids[cgroup] = 1;
 
     if (arg0 == __NR_exit || arg0 == __NR_exit_group) {
-      @[arg0] = 1;
+      @success[arg0] = 1;
     } else {
       @logged[tid] = arg0 + 1;
     }
@@ -26,7 +26,7 @@ tracepoint:raw_syscalls:sys_exit
 /@logged[tid]/
 {
   if (args->ret > -1) {
-    @[@logged[tid] - 1] = 1;
+    @success[@logged[tid] - 1] = 1;
   } else {
     @error[@logged[tid] - 1] = -args->ret;
   }
