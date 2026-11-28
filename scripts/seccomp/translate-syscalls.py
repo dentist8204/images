@@ -20,9 +20,9 @@ with open("config/seccomp/clusters.json", "r", encoding="utf-8") as clusters_fil
 with open("config/seccomp/swaps.json", "r", encoding="utf-8") as swaps_file:
   swaps = json.load(swaps_file)
 
-successful_ids = set(re.findall(r"@success\[(\d+)\]", log))
+allowed_ids = set(re.findall(r"@success\[(\d+)\]", log))
 
-for id_ in successful_ids:
+for id_ in allowed_ids:
   result = subprocess.run(["ausyscall", "x86_64", id_], capture_output=True, text=True, check=True)
   
   name = result.stdout.strip()
