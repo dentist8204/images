@@ -1,9 +1,9 @@
 #!/usr/bin/python3 -B
 
-import os
 from pathlib import Path
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 
@@ -17,17 +17,22 @@ def main():
 
   container_name = sys.argv[1]
   container_id   = "prun.id." + secrets.token_urlsafe(16)
-  run_args       = ["podman", "run", "--rm", "--cap-drop=all", "--runtime=crun", "--log-driver=none",
-                    "--pull=never", "--read-only", "--ulimit=core=0:0", "--ulimit=memlock=0:0",
-                    "--ulimit=msgqueue=0:0", "--cgroupns=private", "--ipc=private", "--pid=private",
-                    "--uts=private", "--security-opt=no-new-privileges", "--pids-limit=256"]
+  run_args       = ["podman", "run", "--cap-drop=all", "--image-volume=tmpfs",
+                    "--runtime=crun", "--log-driver=none", "--pull=never", "--read-only",
+                    "--ulimit=core=0:0", "--ulimit=memlock=0:0", "--ulimit=msgqueue=0:0",
+                    "--cgroupns=private", "--ipc=private", "--pid=private", "--uts=private",
+                    "--security-opt=no-new-privileges", "--no-healthcheck", "--cgroup-parent=app.slice",
+                    "--cpu-shares=2", "--blkio-weight=10"]
 
   run_args.append(f"--name={container_id}")
+  run_args.append(f"--entrypoint={sys.argv[2]}")
 
-  settings = utils.load_settings(container_name, {"network", "uid", "cpu-period", "cpu-quota", "memory",
-                                                  "disk-bps", "disk-iops", "nofile", "locks", "sigpending",
+  settings = utils.load_settings(container_name, {"network", "uid", "pids-limit",  "cpu-period",
+                                                  "cpu-quota", "memory-high", "memory-max", "device-iops",
+                                                  "device-bps", "nofile", "locks", "sigpending",
                                                   "sandbox-path", "disk-name", "mount-parent",
-                                                  "working-dir", "volumes", "env"})
+                                                  "working-dir", "volumes", "env", "reference",
+                                                  "registry", "tag"})
 
   run_args.append(f"--workdir={settings['working-dir']}")
 
@@ -39,76 +44,71 @@ def main():
   for var in settings["env"]:
     run_args.append(f"--env={var}")
 
-  run_args.extend([f"--userns=keep-id:uid={settings["uid"]},gid={settings["uid"]}",
+  run_args.extend([f"--userns=keep-id:uid={settings['uid']},gid={settings['uid']}",
+                   f"--pids-limit={settings['pids-limit']}",
                    f"--cpu-period={settings['cpu-period']}",
                    f"--cpu-quota={settings['cpu-quota']}",
-                   f"--memory={settings['memory']}m",
-                   f"--device-read-bps={settings["disk-name"]}:{settings["disk-bps"]}mb",
-                   f"--device-write-bps={settings["disk-name"]}:{settings["disk-bps"]}mb",
-                   f"--device-read-iops={settings["disk-name"]}:{settings["disk-iops"]}",
-                   f"--device-write-iops={settings["disk-name"]}:{settings["disk-iops"]}",
-                   f"--ulimit=nofile={settings["nofile"]}:{settings["nofile"]}",
-                   f"--ulimit=locks={settings["locks"]}:{settings["locks"]}",
-                   f"--ulimit=sigpending={settings["sigpending"]}:{settings["sigpending"]}"])
+                   f"--memory-reservation={settings['memory-high']}m",
+                   f"--memory={settings['memory-max']}m",
+                   f"--device-read-iops={settings['disk-name']}:{settings['device-iops']}",
+                   f"--device-write-iops={settings['disk-name']}:{settings['device-iops']}",
+                   f"--device-read-bps={settings['disk-name']}:{settings['device-bps']}mb",
+                   f"--device-write-bps={settings['disk-name']}:{settings['device-bps']}mb",
+                   f"--ulimit=nofile={settings['nofile']}:{settings['nofile']}",
+                   f"--ulimit=locks={settings['locks']}:{settings['locks']}",
+                   f"--ulimit=sigpending={settings['sigpending']}:{settings['sigpending']}"])
 
-  context_path = settings["context-path"]
+  if settings["reference"]:
+    context_path = settings["context-path"]
 
-  reference = utils.load_json("reference", context_path / "reference.json", schema.REFERENCE)
+    reference = utils.load_json("reference", context_path / "reference.json", schema.REFERENCE)
 
-  digest = reference["digest"]
+    digest = reference["digest"]
 
-  run_args.append(f"--security-opt=seccomp={context_path / digest.split(':')[1] / 'seccomp.json'}")
-
-  volume_writable = {}
-  volumes         = []
-
-  for volume in settings["volumes"]["read-write"]:
-    if volume in volume_writable:
-      raise AppError(f"duplicate volume: {volume}")
-
-    volume_writable[volume] = True
-
-    volumes.append(volume)
-
-  for volume in settings["volumes"]["read-only"]:
-    if volume in volume_writable:
-      raise AppError(f"duplicate volume: {volume}")
-
-    volume_writable[volume] = False
-
-    volumes.append(volume)
-
-  volumes.sort()
+    run_args.append(f"--security-opt=seccomp={context_path / digest.split(':')[1] / 'seccomp.json'}")
 
   sandbox_path = Path(settings["sandbox-path"], container_name)
   mount_parent = Path(settings["mount-parent"])
 
-  for volume in volumes:
-    volume_flag = f"--volume={sandbox_path / volume}:{mount_parent / volume}:Z,nosuid,nodev"
-
-    if (volume_writable[volume]):
-      volume_flag += ",rw"
+  for (volume, label) in settings["volumes"]:
+    if label == "tmpfs":
+      run_args.append(f"--tmpfs={mount_parent / volume}:rw,size=1G,nodev,nosuid")
     else:
-      volume_flag += ",ro"
+      run_args.append(f"--volume={sandbox_path / volume}:{mount_parent / volume}:Z,nodev,nosuid,{label}")
 
-    run_args.append(volume_flag)
+  if settings["reference"]:
+    run_args.append(f"{reference['registry']}/{container_name}@{digest}")
+  else:
+    run_args.append(f"{settings['registry']}/{container_name}:{settings['tag']}")
 
-  run_args.append(f"{reference['registry']}/{container_name}@{digest}")
-  run_args.extend(sys.argv[2:])
-
-  if not shutil.which("podman"):
-    raise AppError("podman is not available on this system")
+  run_args.extend(sys.argv[3:])
 
   try:
     subprocess.run(run_args, check=True)
   except subprocess.CalledProcessError as e:
-    raise AppError(f"podman-run failed with return code {e.returncode}")
-  finally:
-    subprocess.run(["podman", "stop", "--time=3", container_id], stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL)
+    command_name = sys.argv[2]
 
-    if shutil.which("restorecon"):
-      subprocess.run(["restorecon", "-RF", sandbox_path], check=True)
+    match e.returncode:
+      case 125:
+        raise e
+      case 126:
+        raise AppError(f"{command_name} cannot be invoked")
+      case 127:
+        raise AppError(f"{command_name} cannot be found")
+      case _:
+        raise AppError(f"{command_name} returned {e.returncode}")
+  finally:
+    sigint_handler = signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+    try:
+      subprocess.run(["podman", "rm", "-fiv", "--time=2", container_id], check=True,
+                     start_new_session=True, stdout=subprocess.DEVNULL)
+
+      if shutil.which("restorecon"):
+        subprocess.run(["restorecon", "-RF", sandbox_path], check=True, start_new_session=True,
+                       stdout=subprocess.DEVNULL)
+    finally:
+      signal.signal(signal.SIGINT, sigint_handler)
 
 if __name__ == "__main__":
-  utils.run_main(main, "prun")
+  utils.run_main(main, "prun", {"podman", "crun"})

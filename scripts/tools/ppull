@@ -13,6 +13,10 @@ from errors import AppError, UsageError
 import schema
 import utils
 
+PAYLOAD_MAX_SIZE = 524288
+ATTESTATION_TYPE = "https://seccomp-profile.local"
+VERIFY_TYPE      = "https://sigstore.dev/cosign/sign/v1"
+
 def main():
   if len(sys.argv) != 2:
     raise UsageError("<container>")
@@ -21,135 +25,117 @@ def main():
   settings       = utils.load_settings(container_name, {"certificate-identity", "certificate-oidc-issuer",
                                                         "registry"})
 
-  registry                = settings["registry"]
-  certificate_identity    = settings["certificate-identity"]
-  certificate_oidc_issuer = settings["certificate-oidc-issuer"]
+  container_source = f"{settings['registry']}/{container_name}"
 
-  container_source = f"{registry}/{container_name}"
-
-  if not shutil.which("cosign"):
-    raise AppError("cosign is not available on this system")
-
-  (new_digest, new_digest_value) = cosign_verify(certificate_identity, certificate_oidc_issuer,
-                                                 container_source)
-
-  context_path = settings["context-path"]
-
-  try:
-    current_digest = utils.load_json("reference", context_path / "reference.json",
-                                     schema.REFERENCE)["digest"]
-  except FileNotFoundError:
-    current_digest = "sha256:0"
-
-  current_digest_value = current_digest.split(":")[1]
+  current_digest = get_current_digest(settings["context-path"])
+  new_digest     = cosign_verify(settings, container_source)
 
   if current_digest == new_digest:
     sys.exit(0)
 
-  seccomp_profile = cosign_verify_attestation(certificate_identity, certificate_oidc_issuer,
-                                              container_source, new_digest)
+  seccomp_profile = cosign_verify_attestation(settings, container_source, new_digest)
 
   validate_seccomp_profile(seccomp_profile)
 
-  new_context_path = context_path / new_digest_value
+  new_context_path = settings["context-path"] / new_digest.split(":")[1]
 
   os.makedirs(new_context_path, 0o700, exist_ok=True)
 
   with open(new_context_path / "seccomp.json", "w", encoding="utf-8") as output_file:
     json.dump(seccomp_profile, output_file, separators=(",", ":"))
 
-  if not shutil.which("podman"):
-    raise AppError("podman is not available on this system")
-
   subprocess.run(["podman", "pull", "--tls-verify", "--policy=always", f"{container_source}@{new_digest}"],
                  check=True)
 
-  new_reference = {
-    "registry": registry,
-    "digest": new_digest
-  }
-
-  staged_reference_path = context_path / "reference-staged.json"
+  staged_reference_path = settings["context-path"] / "reference-staged.json"
+  new_reference         = { "registry": settings["registry"], "digest": new_digest }
 
   with open(staged_reference_path, "w", encoding="utf-8") as output_file:
     json.dump(new_reference, output_file, separators=(",", ":"))
 
-  os.replace(staged_reference_path, context_path / "reference.json")
+  os.replace(staged_reference_path, settings["context-path"] / "reference.json")
 
   try:
-    shutil.rmtree(context_path / current_digest_value)
+    if current_digest:
+      shutil.rmtree(settings["context-path"] / current_digest.split(":")[1])
   except FileNotFoundError:
     pass
 
   subprocess.run(["podman", "rmi", f"{container_name}@{current_digest}"],
                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-def cosign_verify(certificate_identity, certificate_oidc_issuer, container_source):
+def cosign_verify(settings, container_source):
   result = subprocess.run(["cosign", "verify",
-                          f"--certificate-identity={certificate_identity}",
-                          f"--certificate-oidc-issuer={certificate_oidc_issuer}",
+                          f"--certificate-identity={settings['certificate-identity']}",
+                          f"--certificate-oidc-issuer={settings['certificate-oidc-issuer']}",
                           f"{container_source}:latest"], check=True, stdout=subprocess.PIPE, text=True)
 
   output = loads_json("verify_output", result.stdout.strip(), schema.VERIFY_OUTPUT)
 
   for attachment in output:
-    if attachment["critical"]["type"] == "https://sigstore.dev/cosign/sign/v1":
+    if attachment["critical"]["type"] == VERIFY_TYPE:
       new_digest = attachment["critical"]["image"]["docker-manifest-digest"]
       break
   else:
-    raise AppError("could not find https://sigstore.dev/cosign/sign/v1 in verify output")
+    raise AppError(f"verify-output is missing could not find {VERIFY_TYPE} in cosign-verify output")
 
-  return (new_digest, new_digest.split(":")[1])
+  return new_digest
 
-def cosign_verify_attestation(certificate_identity, certificate_oidc_issuer, container_source, new_digest):
-  result = subprocess.run(["cosign", "verify-attestation", "--type=https://seccomp-profile.local",
-                           f"--certificate-identity={certificate_identity}",
-                           f"--certificate-oidc-issuer={certificate_oidc_issuer}",
+def get_current_digest(context_path):
+  reference_path = context_path / "reference.json"
+
+  if os.path.exists(reference_path):
+    return utils.load_json("reference", reference_path, schema.REFERENCE)["digest"]
+
+  return None
+
+def cosign_verify_attestation(settings, container_source, new_digest):
+  result = subprocess.run(["cosign", "verify-attestation", f"--type={ATTESTATION_TYPE}",
+                           f"--certificate-identity={settings['certificate-identity']}",
+                           f"--certificate-oidc-issuer={settings['certificate-oidc-issuer']}",
                            f"{container_source}@{new_digest}"], check=True, stdout=subprocess.PIPE,
                           text=True)
 
-  output = loads_json("attest_output", result.stdout.strip(), schema.ATTEST_OUTPUT)
+  output = loads_json("attest-output", result.stdout.strip(), schema.ATTEST_OUTPUT)
 
   try:
-    output = loads_json("attest_payload", base64.b64decode(output["payload"]).decode("utf-8"),
+    output = loads_json("attest-payload", base64.b64decode(output["payload"]).decode("utf-8"),
                         schema.ATTEST_PAYLOAD)
   except (binascii.Error, UnicodeDecodeError) as e:
-    raise AppError(f"attest_payload is malformed: {e}")
+    raise AppError(f"attest-payload is malformed: {e}")
 
   return output["predicate"]
 
 def validate_seccomp_profile(seccomp_profile):
-  config_path = Path.home() / ".config" / "prun"
+  config_path = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "prun"
 
   replacements = utils.load_json("replacements", config_path / "replacements.json", schema.DICT)
 
   allowance  = set(utils.load_json("allowance", config_path / "allowance.json", schema.DICT))
   allowance -= set(replacements)
 
-  for name in seccomp_profile["syscalls"][0]["names"]:
-    if name not in allowance:
-      raise AppError(f"pulled seccomp profile allows denied syscall: {name}")
-
-  for (i, entry) in enumerate(seccomp_profile["syscalls"][1:], start=1):
-    action = entry["action"]
-
-    if action == "SCMP_ACT_ERRNO":
+  for (i, entry) in enumerate(seccomp_profile["syscalls"]):
+    if entry["action"] == "SCMP_ACT_ERRNO":
       continue
 
-    if len(entry["names"]) != 1:
-      raise AppError(f"seccomp_profile.syscalls[{i}].names is not length 1")
+    if "args" in entry:
+      name = entry["names"][0]
 
-    allowed = [rule["args"] for rule in replacements.get(entry["names"][0], [])]
+      allowed = { normalize_args(rule["args"]) for rule in replacements.get(name, []) }
 
-    if "args" not in entry:
-      raise AppError(f"seccomp_profile.syscalls[{i}].args is missing")
+      if normalize_args(entry["args"]) not in allowed:
+        raise AppError(f"seccomp-profile.syscalls[{i}] is an invalid replacement for {name}: {entry}")
+    else:
+      violations = { name for name in entry["names"] if name not in allowance }
 
-    if entry["args"] not in allowed:
-      raise AppError(f"seccomp_profile.syscalls[{i}] is not a valid replacement: {entry}")
+      if violations:
+        raise AppError(f"seccomp-profile.syscalls[{i}].names disallowed syscalls found: {', '.join(sorted(violations))}")
+
+def normalize_args(args):
+  return frozenset(frozenset(arg.items()) for arg in args)
 
 def loads_json(name, raw_data, schema_):
-  # 500 KiB
-  if len(raw_data) > 512000:
+  if len(raw_data) > PAYLOAD_MAX_SIZE:
     raise AppError(f"{name} is too large to be decoded safely")
 
   try:
@@ -162,4 +148,4 @@ def loads_json(name, raw_data, schema_):
   return json_data
 
 if __name__ == "__main__":
-  utils.run_main(main, "ppull")
+  utils.run_main(main, "ppull", {"podman", "cosign"})
