@@ -45,7 +45,7 @@ for (name, return_number) in syscall_input.items():
     syscalls.append({
       "names": [name],
       "action": "SCMP_ACT_ERRNO",
-      "errnoRet": return_number
+      "errnoRet": int(return_number)
     })
 
 if allowed_names:
