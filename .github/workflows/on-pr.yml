@@ -28,10 +28,10 @@ jobs:
               - 'config/seccomp/replacements.json'
       - name: Check allowance.json
         if: ${{ steps.filter.outputs.allowance == 'true' }}
-        run: python3 scripts/seccomp/is-violation 'config/seccomp/allowance.json'
+        run: python3 scripts/seccomp/is-violation.py 'config/seccomp/allowance.json'
       - name: Check replacements.json
         if: ${{ steps.filter.outputs.replacements == 'true' }}
-        run: python3 scripts/seccomp/is-violation 'config/seccomp/replacements.json'
+        run: python3 scripts/seccomp/is-violation.py 'config/seccomp/replacements.json'
 
   build-all:
     needs: check-allowance
