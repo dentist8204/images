@@ -20,6 +20,8 @@ runs:
     - name: Setup Environment
       shell: bash
       run: |
+        set -euxo pipefail
+
         echo "USERNAME=temp-user" >> $GITHUB_ENV
         echo "UID=1008" >> $GITHUB_ENV
         echo "SUBUID=157257050" >> $GITHUB_ENV
