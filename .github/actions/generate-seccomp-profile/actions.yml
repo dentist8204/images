@@ -1,0 +1,61 @@
+name: Generate Seccomp Profile
+
+inputs:
+  registry:
+    required: true
+    type: string
+  image_name:
+    required: true
+    type: string
+  identifier:
+    required: true
+    type: string
+  format_profile:
+    type: boolean
+    default: true
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Environment
+      shell: bash
+      run: |
+        echo "USERNAME=temp-user" >> $GITHUB_ENV
+        echo "UID=1008" >> $GITHUB_ENV
+        echo "SUBUID=157257050" >> $GITHUB_ENV
+    - name: Install Packages
+      shell: bash
+      env:
+        DEBIAN_FRONTEND: noninteractive
+      run: |
+        set -euxo pipefail
+
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends auditd bpftrace crun linux-headers-$(uname -r) podman
+    - name: Setup Temporary User
+      shell: bash
+      run: |
+        set -euxo pipefail
+
+        sudo groupadd --gid "$UID" "$USERNAME"
+        sudo useradd --uid "$UID" --gid "$UID" --create-home --shell /bin/bash "$USERNAME"
+
+        echo "$USERNAME:$SUBUID:65536" | sudo tee /etc/subuid
+        echo "$USERNAME:$SUBUID:65536" | sudo tee /etc/subgid
+
+        sudo cp -r tests "/home/$USERNAME"
+        sudo mkdir -p "/home/$USERNAME/config"
+        sudo cp -r config/seccomp "/home/$USERNAME/config"
+        sudo chown -R "$USERNAME:$USERNAME" "/home/$USERNAME"
+
+        sudo loginctl enable-linger "$USERNAME"
+    - name: Trace Containers
+      shell: bash
+      run: python3 scripts/seccomp/run-tests.py "${{ inputs.image_name }}" "${{ inputs.registry }}/${{ github.repository_owner }}" "$USERNAME" "/run/user/$UID" "${{ inputs.identifier }}"
+    - name: Translate to Syscall Names
+      shell: bash
+      run: python3 scripts/seccomp/translate-syscalls.py
+    - name: Create Seccomp Profile
+      if: inputs.format_profile
+      shell: bash
+      run: python3 scripts/seccomp/format-profile.py
