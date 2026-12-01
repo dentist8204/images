@@ -72,8 +72,6 @@ jobs:
             org.opencontainers.image.licenses=MIT
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: inputs.push
-        with:
-          cosign-release: 'v3.0.6'
       - name: Sign the Image
         if: inputs.push
         run: cosign sign --yes "$IMAGE_URL@${{ steps.build-push.outputs.digest }}"
